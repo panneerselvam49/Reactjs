@@ -16,6 +16,6 @@ router.post('/multiple', adminSellerAccess, upload.array('files', 10), uploadMul
 
 router.get('/list', listUploadedFiles);
 
-router.delete('/delete/:filename', deleteFile);
+router.delete('/delete/:filename', adminSellerAccess, deleteFile);
 
 export default router;

@@ -12,9 +12,14 @@ dotenv.config();
 
 const uploadDirectory = process.env.UPLOAD_DIR || 'uploads';
 const uploadPath = path.resolve(__dirname, '../../', uploadDirectory);
+const uploadMetadataPath = path.join(uploadPath, '.metadata');
 
 if (!fs.existsSync(uploadPath)) {
 	fs.mkdirSync(uploadPath, { recursive: true });
+}
+
+if (!fs.existsSync(uploadMetadataPath)) {
+	fs.mkdirSync(uploadMetadataPath, { recursive: true });
 }
 
 // Multer Disk Storage Configuration
@@ -66,4 +71,4 @@ export const upload = multer({
 	limits,
 });
 
-export { uploadPath };
+export { uploadPath, uploadMetadataPath };

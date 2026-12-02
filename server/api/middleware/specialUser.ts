@@ -28,9 +28,9 @@ const adminSellerAccess = async (req: Request, res: Response, next: NextFunction
 			return;
 		}
 
-		res.locals.userId = decode.id;
-		res.locals.role = decode.role;
-		res.locals.name = decode.name;
+		res.locals.userId = foundUser.getDataValue('id');
+		res.locals.role = foundUser.getDataValue('role');
+		res.locals.name = foundUser.getDataValue('name');
 
 		next();
 	} catch (error) {

@@ -1,8 +1,41 @@
 import type { Request, Response } from 'express';
 import path from 'path';
 import fs from 'fs';
-import { uploadPath } from '../config/multer.ts';
+import { uploadMetadataPath, uploadPath } from '../config/multer.ts';
 import type { UploadedFileResponse, ApiResponse } from '../types/index.ts';
+
+const getMetadataPath = (filename: string): string =>
+	path.join(uploadMetadataPath, `${filename}.json`);
+
+const saveUploadOwners = (files: Express.Multer.File[], userId: number): void => {
+	const metadataPaths: string[] = [];
+
+	try {
+		for (const file of files) {
+			const metadataPath = getMetadataPath(file.filename);
+			fs.writeFileSync(metadataPath, JSON.stringify({ userId }), { flag: 'wx' });
+			metadataPaths.push(metadataPath);
+		}
+	} catch (error) {
+		for (const metadataPath of metadataPaths) {
+			try {
+				fs.unlinkSync(metadataPath);
+			} catch (cleanupError) {
+				console.error('Failed to clean up upload ownership metadata:', cleanupError);
+			}
+		}
+
+		for (const file of files) {
+			try {
+				fs.unlinkSync(file.path);
+			} catch (cleanupError) {
+				console.error('Failed to clean up uploaded file:', cleanupError);
+			}
+		}
+
+		throw error;
+	}
+};
 
 const getBaseUrl = (req: Request): string => {
 	return process.env.BASE_URL;
@@ -33,6 +66,18 @@ export const uploadSingleFile = (
 		return;
 	}
 
+	try {
+		saveUploadOwners([req.file], Number(res.locals.userId));
+	} catch (err: unknown) {
+		const error = err as Error;
+		res.status(500).json({
+			success: false,
+			message: 'Failed to save file ownership',
+			error: error.message,
+		});
+		return;
+	}
+
 	const fileData = mapFileToResponse(req, res,req.file);
 
 	res.status(201).json({
@@ -52,6 +97,18 @@ export const uploadMultipleFiles = (
 		res.status(400).json({
 			success: false,
 			message: 'No files uploaded. Please supply files under the field name "files".',
+		});
+		return;
+	}
+
+	try {
+		saveUploadOwners(files, Number(res.locals.userId));
+	} catch (err: unknown) {
+		const error = err as Error;
+		res.status(500).json({
+			success: false,
+			message: 'Failed to save file ownership',
+			error: error.message,
 		});
 		return;
 	}
@@ -92,7 +149,9 @@ export const listUploadedFiles = (
 			return;
 		}
 
-		const files = fs.readdirSync(uploadPath);
+		const files = fs.readdirSync(uploadPath, { withFileTypes: true })
+			.filter((entry) => entry.isFile())
+			.map((entry) => entry.name);
 		const baseUrl = getBaseUrl(req);
 
 		const fileList: UploadedFileResponse[] = files.map((filename) => {
@@ -131,6 +190,15 @@ export const deleteFile = (
 
 	const safeFilename = path.basename(filename);
 	const filePath = path.join(uploadPath, safeFilename);
+	const { role, userId } = res.locals;
+
+	if (role !== 'admin' && role !== 'seller') {
+		res.status(403).json({
+			success: false,
+			message: 'You do not have permission to delete files',
+		});
+		return;
+	}
 
 	if (!fs.existsSync(filePath)) {
 		res.status(404).json({
@@ -140,8 +208,41 @@ export const deleteFile = (
 		return;
 	}
 
+	const metadataPath = getMetadataPath(safeFilename);
+	if (role === 'seller') {
+		if (!fs.existsSync(metadataPath)) {
+			res.status(403).json({
+				success: false,
+				message: 'You can only delete files that you uploaded',
+			});
+			return;
+		}
+
+		try {
+			const metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf8')) as { userId?: number };
+			if (metadata.userId !== Number(userId)) {
+				res.status(403).json({
+					success: false,
+					message: 'You can only delete files that you uploaded',
+				});
+				return;
+			}
+		} catch (err: unknown) {
+			const error = err as Error;
+			res.status(500).json({
+				success: false,
+				message: 'Failed to verify file ownership',
+				error: error.message,
+			});
+			return;
+		}
+	}
+
 	try {
 		fs.unlinkSync(filePath);
+		if (fs.existsSync(metadataPath)) {
+			fs.unlinkSync(metadataPath);
+		}
 		res.status(200).json({
 			success: true,
 			message: `File '${safeFilename}' deleted successfully`,
